@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class LoginRequest(BaseModel):
@@ -18,3 +18,12 @@ class UserOut(BaseModel):
     role: str
 
     model_config = {"from_attributes": True}
+
+
+class ProfileUpdate(BaseModel):
+    """Самостоятельная правка своего аккаунта. Смена почты/пароля — только
+    с текущим паролем (защита от чужого человека за открытым ноутбуком)."""
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    email: str | None = Field(default=None, min_length=3, max_length=200)
+    current_password: str | None = None
+    new_password: str | None = Field(default=None, min_length=6, max_length=200)

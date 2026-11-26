@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -12,6 +12,7 @@ import type { ArtworkListItem, Artist, Technique, Room, StorageOption } from "@/
 import { STATUS_LABELS } from "@/lib/types";
 import { formatPrice } from "@/lib/currency";
 import ShareDialog from "@/components/share-dialog";
+import { readListParams, saveListParams } from "@/lib/artwork-nav";
 
 const STATUS_COLORS: Record<string, string> = {
   draft: "bg-gray-100 text-gray-700",
@@ -37,23 +38,32 @@ export default function ArtworksPage() {
 
 function ArtworksContent() {
   const searchParams = useSearchParams();
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  // Фильтры восстанавливаются из sessionStorage — вернулись из карточки, а фильтры на месте.
+  // Переход по ссылке ?artist=<id> (со страницы «Художники») начинает с чистого листа.
+  const [saved] = useState(() => (searchParams.get("artist") ? {} : readListParams()));
+  const str = (k: string) => (saved[k] !== undefined ? String(saved[k]) : "");
+  const num = (k: string) => Number(saved[k]) || 0;
+  const [search, setSearch] = useState(str("q"));
+  const [statusFilter, setStatusFilter] = useState(str("status"));
   // Предзаполняем фильтр художника из URL (?artist=<id>) — переход со страницы «Художники».
-  const [artistFilter, setArtistFilter] = useState(searchParams.get("artist") ?? "");
-  const [techniqueFilter, setTechniqueFilter] = useState("");
-  const [yearFrom, setYearFrom] = useState("");
-  const [yearTo, setYearTo] = useState("");
-  const [tagFilter, setTagFilter] = useState("");
-  const [priceFrom, setPriceFrom] = useState("");
-  const [priceTo, setPriceTo] = useState("");
-  const [framedFilter, setFramedFilter] = useState<"" | "true" | "false">("");
-  const [warehouseId, setWarehouseId] = useState<number>(0);
-  const [rackId, setRackId] = useState<number>(0);
-  const [shelfId, setShelfId] = useState<number>(0);
-  const [sort, setSort] = useState<"" | "last_name" | "inventory" | "price_asc" | "price_desc">("");
+  const [artistFilter, setArtistFilter] = useState(searchParams.get("artist") ?? str("artist_id"));
+  const [techniqueFilter, setTechniqueFilter] = useState(str("technique_id"));
+  const [yearFrom, setYearFrom] = useState(str("year_from"));
+  const [yearTo, setYearTo] = useState(str("year_to"));
+  const [tagFilter, setTagFilter] = useState(str("tag"));
+  const [priceFrom, setPriceFrom] = useState(str("price_from"));
+  const [priceTo, setPriceTo] = useState(str("price_to"));
+  const [framedFilter, setFramedFilter] = useState<"" | "true" | "false">(
+    str("is_framed") as "" | "true" | "false"
+  );
+  const [warehouseId, setWarehouseId] = useState<number>(num("warehouse_id"));
+  const [rackId, setRackId] = useState<number>(num("rack_id"));
+  const [shelfId, setShelfId] = useState<number>(num("shelf_id"));
+  const [sort, setSort] = useState<"" | "last_name" | "inventory" | "price_asc" | "price_desc">(
+    str("sort") as "" | "last_name" | "inventory" | "price_asc" | "price_desc"
+  );
   // 0 = «Все»; иначе id комнаты.
-  const [roomId, setRoomId] = useState<number>(0);
+  const [roomId, setRoomId] = useState<number>(num("room_id"));
   const [shareOpen, setShareOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminRole(user);
@@ -76,6 +86,29 @@ function ArtworksContent() {
   });
   const storageBy = (kind: string) => storage.filter((s) => s.kind === kind);
 
+  // Те же параметры уходят в карточку работы — для кнопок «предыдущая/следующая».
+  const listParams = {
+    q: search || undefined,
+    status: statusFilter || undefined,
+    artist_id: artistFilter || undefined,
+    technique_id: techniqueFilter || undefined,
+    year_from: yearFrom || undefined,
+    year_to: yearTo || undefined,
+    tag: tagFilter || undefined,
+    price_from: priceFrom || undefined,
+    price_to: priceTo || undefined,
+    is_framed: framedFilter || undefined,
+    sort: sort || undefined,
+    room_id: roomId || undefined,
+    warehouse_id: warehouseId || undefined,
+    rack_id: rackId || undefined,
+    shelf_id: shelfId || undefined,
+  };
+  const listParamsKey = JSON.stringify(listParams);
+  useEffect(() => {
+    saveListParams(JSON.parse(listParamsKey));
+  }, [listParamsKey]);
+
   // Пагинация «Показать ещё»: страницы накапливаются; смена любого фильтра/поиска/сортировки
   // меняет queryKey — react-query сам сбрасывает накопленные страницы (offset снова 0).
   const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
@@ -88,21 +121,7 @@ function ArtworksContent() {
       api
         .get<ArtworkListItem[]>("/artworks", {
           params: {
-            q: search || undefined,
-            status: statusFilter || undefined,
-            artist_id: artistFilter || undefined,
-            technique_id: techniqueFilter || undefined,
-            year_from: yearFrom || undefined,
-            year_to: yearTo || undefined,
-            tag: tagFilter || undefined,
-            price_from: priceFrom || undefined,
-            price_to: priceTo || undefined,
-            is_framed: framedFilter || undefined,
-            sort: sort || undefined,
-            room_id: roomId || undefined,
-            warehouse_id: warehouseId || undefined,
-            rack_id: rackId || undefined,
-            shelf_id: shelfId || undefined,
+            ...listParams,
             limit: PAGE_SIZE,
             offset: pageParam,
           },

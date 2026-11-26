@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -38,12 +39,50 @@ async def list_artists(
     return (await db.execute(stmt)).scalars().all()
 
 
+def name_key(name: str | None) -> str:
+    """Ключ для сравнения имён: регистр, ё/е, пунктуация, лишние пробелы и порядок
+    слов не важны — «Смирнов  Алексей» == «алексей смирнов» == «Алексей Смирнов.»"""
+    if not name:
+        return ""
+    s = name.lower().replace("ё", "е")
+    s = re.sub(r"[^\w\s]", " ", s)
+    return " ".join(sorted(s.split()))
+
+
+async def find_duplicate(
+    db: AsyncSession, names: list[str | None], exclude_id: int | None = None
+) -> Artist | None:
+    keys = {k for k in (name_key(n) for n in names) if k}
+    if not keys:
+        return None
+    for a in (await db.execute(select(Artist))).scalars().all():
+        if a.id == exclude_id:
+            continue
+        if name_key(a.name_ru) in keys or name_key(a.name_en) in keys:
+            return a
+    return None
+
+
+def _duplicate_error(existing: Artist) -> HTTPException:
+    # detail — объект: фронт и бот берут из него id и подставляют существующего художника
+    return HTTPException(status_code=409, detail={
+        "message": f"Художник «{existing.name_ru}» уже есть в базе",
+        "artist": ArtistOut.model_validate(existing).model_dump(),
+    })
+
+
 @router.post("/", response_model=ArtistOut, status_code=201)
 async def create_artist(
     body: ArtistCreate,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
+    body.name_ru = body.name_ru.strip()
+    if not body.name_ru:
+        raise HTTPException(status_code=400, detail="Имя художника пустое")
+    dup = await find_duplicate(db, [body.name_ru, body.name_en])
+    if dup:
+        raise _duplicate_error(dup)
     artist = Artist(**body.model_dump())
     db.add(artist)
     await db.commit()
@@ -73,7 +112,14 @@ async def update_artist(
     artist = await db.get(Artist, artist_id)
     if not artist:
         raise HTTPException(status_code=404, detail="Artist not found")
-    for key, value in body.model_dump(exclude_unset=True).items():
+    data = body.model_dump(exclude_unset=True)
+    if "name_ru" in data or "name_en" in data:
+        dup = await find_duplicate(
+            db, [data.get("name_ru"), data.get("name_en")], exclude_id=artist.id
+        )
+        if dup:
+            raise _duplicate_error(dup)
+    for key, value in data.items():
         setattr(artist, key, value)
     await db.commit()
     await db.refresh(artist)

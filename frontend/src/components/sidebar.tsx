@@ -13,6 +13,7 @@ import {
   UserCog,
   Boxes,
   Settings,
+  CircleUser,
   Menu,
   X,
 } from "lucide-react";
@@ -70,6 +71,23 @@ export default function Sidebar() {
     </>
   );
 
+  const profileLink = (
+    <Link
+      href="/profile"
+      className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+        pathname.startsWith("/profile")
+          ? "bg-gray-100 text-gray-900"
+          : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+      }`}
+    >
+      <CircleUser size={18} />
+      <span className="min-w-0">
+        <span className="block truncate font-medium">{user?.name || "Личный кабинет"}</span>
+        <span className="block text-xs text-gray-400">Личный кабинет</span>
+      </span>
+    </Link>
+  );
+
   const logoutBtn = (
     <button
       onClick={doLogout}
@@ -114,7 +132,7 @@ export default function Sidebar() {
               </button>
             </div>
             <nav className="flex-1 space-y-1 px-3">{navLinks}</nav>
-            <div className="border-t p-3">{logoutBtn}</div>
+            <div className="space-y-1 border-t p-3">{profileLink}{logoutBtn}</div>
           </aside>
         </div>
       )}
@@ -125,7 +143,7 @@ export default function Sidebar() {
           <h1 className="text-xl font-bold text-gray-900">Артотека</h1>
         </div>
         <nav className="flex-1 space-y-1 px-3">{navLinks}</nav>
-        <div className="border-t p-3">{logoutBtn}</div>
+        <div className="space-y-1 border-t p-3">{profileLink}{logoutBtn}</div>
       </aside>
     </>
   );

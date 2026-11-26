@@ -1,10 +1,10 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, Edit3, Save, X, Trash2, ShoppingCart, Loader2, FileDown, Plus, Star, Undo2,
+  ArrowLeft, ChevronLeft, ChevronRight, Edit3, Save, X, Trash2, ShoppingCart, Loader2, FileDown, Plus, Star, Undo2,
 } from "lucide-react";
 import Link from "next/link";
 import api from "@/lib/api";
@@ -13,6 +13,10 @@ import { useAuthStore, isAdmin as isAdminRole } from "@/lib/store";
 import type { Artwork, Artist, Technique, Client, Room, Sale, StorageOption } from "@/lib/types";
 import { STATUS_LABELS } from "@/lib/types";
 import { formatPrice, SUPPORTED_CURRENCIES } from "@/lib/currency";
+import ArtistPicker from "@/components/artist-picker";
+import TechniquePicker from "@/components/technique-picker";
+import { duplicateArtist, errorText } from "@/lib/errors";
+import { readListParams } from "@/lib/artwork-nav";
 // import ArtworkMockup from "@/components/mockup";  // скрыто, image-модель недоступна
 
 const STATUS_COLORS: Record<string, string> = {
@@ -41,6 +45,12 @@ export default function ArtworkDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  // key={id}: при переходе ← / → к соседней работе состояние (редактирование,
+  // модалки, форма) сбрасывается, а не переезжает на другую карточку.
+  return <ArtworkDetail key={id} id={id} />;
+}
+
+function ArtworkDetail({ id }: { id: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -63,8 +73,6 @@ export default function ArtworkDetailPage({
     enabled: showPdfModal,
     staleTime: 10 * 60_000,
   });
-  const [newTech, setNewTech] = useState("");
-  const [manualArtist, setManualArtist] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminRole(user);
@@ -117,6 +125,37 @@ export default function ArtworkDetailPage({
   });
   const artworkSale = sales.find((s) => s.artwork_id === Number(id));
 
+  // Соседние работы — в том же порядке и с теми же фильтрами, что в списке.
+  const [listParams] = useState(readListParams);
+  const { data: nav } = useQuery<{
+    prev_id: number | null;
+    next_id: number | null;
+    position: number;
+    total: number;
+  }>({
+    queryKey: ["artwork-neighbors", id, listParams],
+    queryFn: () => api.get(`/artworks/${id}/neighbors/`, { params: listParams }).then((r) => r.data),
+    staleTime: 60_000,
+  });
+  const goTo = (otherId: number | null | undefined) => {
+    if (otherId) router.push(`/artworks/${otherId}`);
+  };
+
+  // Стрелки ← / → на клавиатуре (кроме режима правки и когда курсор в поле ввода).
+  const anyModal = showSellModal || showDeleteConfirm || showReserveModal || showExhModal || showPdfModal;
+  useEffect(() => {
+    if (editing || anyModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowLeft" && nav?.prev_id) router.push(`/artworks/${nav.prev_id}`);
+      if (e.key === "ArrowRight" && nav?.next_id) router.push(`/artworks/${nav.next_id}`);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, anyModal, nav, router]);
+
   // Edit form state
   const [form, setForm] = useState<Record<string, unknown>>({});
 
@@ -146,36 +185,33 @@ export default function ArtworkDetailPage({
       tags: (artwork.tags || []).join(", "),  // сырая строка — иначе запятая «съедается» при вводе
       technique_ids: artwork.techniques.map((t) => t.id),
     });
-    setManualArtist(false);
-    setNewTech("");
     setEditing(true);
   }
 
-  // Добавить свою технику в справочник и сразу отметить её
-  const addTechnique = useMutation({
-    mutationFn: async (name: string) => {
-      const { data } = await api.post("/techniques", { name });
-      return data as Technique;
-    },
-    onSuccess: (tech) => {
-      queryClient.invalidateQueries({ queryKey: ["techniques"] });
-      setForm((f) => {
-        const ids = (f.technique_ids as number[]) || [];
-        return { ...f, technique_ids: ids.includes(tech.id) ? ids : [...ids, tech.id] };
-      });
-      setNewTech("");
-    },
-  });
+  // Добавить свою технику в справочник (бэк вернёт существующую, если такая уже есть)
+  async function createTechnique(name: string): Promise<Technique> {
+    const { data } = await api.post("/techniques", { name });
+    queryClient.invalidateQueries({ queryKey: ["techniques"] });
+    return data as Technique;
+  }
 
   const updateMutation = useMutation({
     mutationFn: async () => {
       // Новый художник, которого нет в базе — создаём и берём его id
       let artistId = Number(form.artist_id) || 0;
       const newArtistName = ((form.new_artist_name as string) || "").trim();
-      if (manualArtist && newArtistName) {
-        const { data: newArtist } = await api.post("/artists", { name_ru: newArtistName });
-        artistId = newArtist.id;
+      if (!artistId && newArtistName) {
+        try {
+          const { data: newArtist } = await api.post("/artists", { name_ru: newArtistName });
+          artistId = newArtist.id;
+        } catch (e) {
+          // Такой художник уже есть (другой регистр/порядок слов) — берём существующего
+          const existing = duplicateArtist(e);
+          if (!existing) throw e;
+          artistId = existing.id;
+        }
       }
+      if (!artistId) throw new Error("no-artist");
 
       const tagsRaw = (form.tags as string) || "";
       const payload: Record<string, unknown> = {
@@ -212,8 +248,12 @@ export default function ArtworkDetailPage({
       setEditing(false);
       setErrMsg(null);
     },
-    onError: (e: { response?: { data?: { detail?: string } } }) => {
-      setErrMsg(e?.response?.data?.detail || "Не удалось сохранить изменения");
+    onError: (e) => {
+      setErrMsg(
+        e instanceof Error && e.message === "no-artist"
+          ? "Выберите художника из списка или введите имя нового"
+          : errorText(e, "Не удалось сохранить изменения")
+      );
     },
   });
 
@@ -400,6 +440,31 @@ export default function ArtworkDetailPage({
         >
           <ArrowLeft size={16} /> Назад
         </Link>
+        {!editing && nav && nav.total > 1 && (
+          <div className="flex items-center gap-1 text-sm text-gray-500">
+            <button
+              onClick={() => goTo(nav.prev_id)}
+              disabled={!nav.prev_id}
+              title="Предыдущая работа (←)"
+              aria-label="Предыдущая работа"
+              className="rounded-lg border p-1.5 hover:bg-gray-50 disabled:opacity-30"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <span className="min-w-[4.5rem] text-center tabular-nums">
+              {nav.position} из {nav.total}
+            </span>
+            <button
+              onClick={() => goTo(nav.next_id)}
+              disabled={!nav.next_id}
+              title="Следующая работа (→)"
+              aria-label="Следующая работа"
+              className="rounded-lg border p-1.5 hover:bg-gray-50 disabled:opacity-30"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {!editing && (
             <button
@@ -496,38 +561,15 @@ export default function ArtworkDetailPage({
           <div>
             {editing ? (
               <>
-                {manualArtist ? (
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={(form.new_artist_name as string) || ""}
-                      onChange={(e) => setForm({ ...form, new_artist_name: e.target.value })}
-                      className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-lg font-semibold"
-                      placeholder="Имя нового художника"
-                      autoFocus
-                    />
-                    <button
-                      type="button"
-                      onClick={() => { setManualArtist(false); setForm({ ...form, new_artist_name: "" }); }}
-                      className="rounded border px-2 py-1 text-xs text-gray-500"
-                    >
-                      Из базы
-                    </button>
-                  </div>
-                ) : (
-                  <select
-                    value={form.artist_id as number}
-                    onChange={(e) => {
-                      if (e.target.value === "new") { setManualArtist(true); return; }
-                      setForm({ ...form, artist_id: Number(e.target.value) });
-                    }}
-                    className="rounded border px-2 py-1 text-lg font-semibold"
-                  >
-                    {artists.map((a) => (
-                      <option key={a.id} value={a.id}>{a.name_ru}</option>
-                    ))}
-                    <option value="new">+ Добавить нового художника…</option>
-                  </select>
-                )}
+                <ArtistPicker
+                  artists={artists}
+                  value={{
+                    artist_id: Number(form.artist_id) || 0,
+                    new_artist_name: (form.new_artist_name as string) || "",
+                  }}
+                  onChange={(v) => setForm((f) => ({ ...f, ...v }))}
+                  className="min-w-[18rem]"
+                />
                 <input
                   value={form.title as string}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -841,52 +883,12 @@ export default function ArtworkDetailPage({
             </div>
             <div className="col-span-full">
               <label className="mb-2 block text-xs text-gray-500">Техника</label>
-              <div className="flex flex-wrap gap-1.5">
-                {techniques.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      const ids = form.technique_ids as number[];
-                      setForm({
-                        ...form,
-                        technique_ids: ids.includes(t.id) ? ids.filter((x) => x !== t.id) : [...ids, t.id],
-                      });
-                    }}
-                    className={`rounded-full px-2.5 py-1 text-xs ${
-                      (form.technique_ids as number[]).includes(t.id)
-                        ? "bg-gray-900 text-white"
-                        : "bg-gray-100 text-gray-600"
-                    }`}
-                  >
-                    {t.name}
-                  </button>
-                ))}
-              </div>
-              {/* Своя техника */}
-              <div className="mt-2 flex gap-2">
-                <input
-                  value={newTech}
-                  onChange={(e) => setNewTech(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      if (newTech.trim()) addTechnique.mutate(newTech.trim());
-                    }
-                  }}
-                  placeholder="Своя техника (напр. «Левкас, темпера»)"
-                  className="flex-1 rounded border px-2 py-1.5 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => newTech.trim() && addTechnique.mutate(newTech.trim())}
-                  disabled={!newTech.trim() || addTechnique.isPending}
-                  className="flex items-center gap-1 rounded border px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                >
-                  {addTechnique.isPending ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                  Добавить
-                </button>
-              </div>
+              <TechniquePicker
+                techniques={techniques}
+                selectedIds={(form.technique_ids as number[]) || []}
+                onChange={(ids) => setForm((f) => ({ ...f, technique_ids: ids }))}
+                onCreate={createTechnique}
+              />
             </div>
           </div>
         ) : (

@@ -7,6 +7,7 @@ import Link from "next/link";
 import api from "@/lib/api";
 import { useDebounced } from "@/lib/use-debounced";
 import type { Artist } from "@/lib/types";
+import { errorText, nameKey, normSearch } from "@/lib/errors";
 
 export default function ArtistsPage() {
   const queryClient = useQueryClient();
@@ -36,6 +37,27 @@ export default function ArtistsPage() {
         .then((r) => r.data),
     placeholderData: keepPreviousData,
   });
+
+  // Полный список — для подсказки «такой художник уже есть» в форме добавления.
+  const { data: allArtists = [] } = useQuery<Artist[]>({
+    queryKey: ["artists"],
+    queryFn: () => api.get("/artists").then((r) => r.data),
+    enabled: showForm,
+  });
+  const newKeys = [nameKey(nameRu), nameKey(nameEn)].filter(Boolean);
+  const exactDup = newKeys.length
+    ? allArtists.find((a) => newKeys.includes(nameKey(a.name_ru)) || newKeys.includes(nameKey(a.name_en)))
+    : undefined;
+  const similar = (() => {
+    const words = normSearch(nameRu).split(" ").filter((w) => w.length >= 3);
+    if (!words.length || exactDup) return [];
+    return allArtists
+      .filter((a) => {
+        const hay = `${normSearch(a.name_ru)} ${normSearch(a.name_en)}`;
+        return words.some((w) => hay.includes(w));
+      })
+      .slice(0, 5);
+  })();
 
   // Фамилия = ПОСЛЕДНЕЕ слово name_ru (данные в формате «Имя Фамилия»),
   // скобочные пояснения отбрасываем: «Алексей Смирнов (фон Раух)» → «Смирнов».
@@ -76,8 +98,8 @@ export default function ArtistsPage() {
       setIsGroup(false);
       setErrMsg(null);
     },
-    onError: (e: { response?: { data?: { detail?: string } } }) => {
-      setErrMsg(e?.response?.data?.detail || "Не удалось создать художника");
+    onError: (e) => {
+      setErrMsg(errorText(e, "Не удалось создать художника"));
     },
   });
 
@@ -94,8 +116,8 @@ export default function ArtistsPage() {
       setEditing(null);
       setErrMsg(null);
     },
-    onError: (e: { response?: { data?: { detail?: string } } }) => {
-      setErrMsg(e?.response?.data?.detail || "Не удалось сохранить художника");
+    onError: (e) => {
+      setErrMsg(errorText(e, "Не удалось сохранить художника"));
     },
   });
 
@@ -135,6 +157,7 @@ export default function ArtistsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (exactDup || create.isPending) return;
             create.mutate();
           }}
           className="mb-6 flex flex-wrap items-end gap-3 rounded-xl bg-white p-4 shadow-sm"
@@ -166,10 +189,24 @@ export default function ArtistsPage() {
           </label>
           <button
             type="submit"
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+            disabled={!!exactDup || create.isPending}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
           >
             Сохранить
           </button>
+          {exactDup && (
+            <p className="w-full text-sm text-red-600">
+              Такой художник уже есть в базе:{" "}
+              <Link href={`/artworks?artist=${exactDup.id}`} className="underline">
+                {exactDup.name_ru}
+              </Link>
+            </p>
+          )}
+          {similar.length > 0 && (
+            <p className="w-full text-xs text-amber-700">
+              Похожие в базе — проверьте, не дубль ли: {similar.map((a) => a.name_ru).join(", ")}
+            </p>
+          )}
         </form>
       )}
 

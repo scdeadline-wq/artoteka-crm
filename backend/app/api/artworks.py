@@ -16,7 +16,7 @@ from app.sorting import surname_expr
 from app.auth import get_current_user, is_admin, require_admin
 from app.currency import normalize_currency
 from app.models import Artwork, ArtworkStatus, Artist, Technique, Image, Sale, User
-from app.services.settings import get_default_currency, get_all_settings
+from app.services.settings import get_default_currency, get_all_settings, is_ai_enabled
 from app.schemas.artwork import ArtworkCreate, ArtworkUpdate, ArtworkOut, ArtworkListOut, split_year
 from fastapi.responses import Response as FastAPIResponse
 from app.services.storage import upload_image, get_image_bytes, delete_object
@@ -88,29 +88,114 @@ def _append_provenance(current: str | None, line: str) -> str:
     return f"{current}\n{line}" if current else line
 
 
+class ArtworkFilters:
+    """Фильтры + сортировка списка работ. Общие для списка и для навигации
+    «предыдущая/следующая» в карточке — порядок обязан совпадать."""
+
+    def __init__(
+        self,
+        status: str | None = None,
+        artist_id: int | None = None,
+        technique_id: int | None = None,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        is_framed: bool | None = None,
+        tag: str | None = None,
+        price_from: float | None = None,
+        price_to: float | None = None,
+        room_id: int | None = None,
+        warehouse_id: int | None = None,
+        rack_id: int | None = None,
+        shelf_id: int | None = None,
+        q: str | None = None,
+        sort: str | None = None,
+    ):
+        self.status = status
+        self.artist_id = artist_id
+        self.technique_id = technique_id
+        self.year_from = year_from
+        self.year_to = year_to
+        self.is_framed = is_framed
+        self.tag = tag
+        self.price_from = price_from
+        self.price_to = price_to
+        self.room_id = room_id
+        self.warehouse_id = warehouse_id
+        self.rack_id = rack_id
+        self.shelf_id = shelf_id
+        self.q = q
+        self.sort = sort
+
+    def apply(self, stmt):
+        if self.status:
+            stmt = stmt.where(Artwork.status == _parse_status(self.status))
+        if self.artist_id:
+            stmt = stmt.where(Artwork.artist_id == self.artist_id)
+        if self.technique_id:
+            stmt = stmt.join(Artwork.techniques).where(Technique.id == self.technique_id)
+        if self.year_from is not None:
+            stmt = stmt.where(Artwork.year >= self.year_from)
+        if self.year_to is not None:
+            stmt = stmt.where(Artwork.year <= self.year_to)
+        if self.is_framed is not None:
+            stmt = stmt.where(Artwork.is_framed == self.is_framed)
+        if self.tag:
+            stmt = stmt.where(Artwork.tags.any(self.tag))
+        if self.price_from is not None:
+            stmt = stmt.where(Artwork.sale_price >= self.price_from)
+        if self.price_to is not None:
+            stmt = stmt.where(Artwork.sale_price <= self.price_to)
+        if self.room_id is not None:
+            stmt = stmt.where(Artwork.room_id == self.room_id)
+        if self.warehouse_id is not None:
+            stmt = stmt.where(Artwork.warehouse_id == self.warehouse_id)
+        if self.rack_id is not None:
+            stmt = stmt.where(Artwork.rack_id == self.rack_id)
+        if self.shelf_id is not None:
+            stmt = stmt.where(Artwork.shelf_id == self.shelf_id)
+        if self.q:
+            from sqlalchemy import or_ as sa_or
+            q_clean = self.q.strip().lstrip("№#").strip()
+            if q_clean.isdigit():
+                stmt = stmt.where(Artwork.inventory_number == int(q_clean))
+            else:
+                q_like = f"%{_escape_like(self.q)}%"
+                stmt = stmt.where(sa_or(
+                    Artwork.title.ilike(q_like, escape="\\"),
+                    Artwork.description.ilike(q_like, escape="\\"),
+                    Artwork.artist.has(Artist.name_ru.ilike(q_like, escape="\\")),
+                    Artwork.artist.has(Artist.name_en.ilike(q_like, escape="\\")),
+                ))
+
+        # Сортировка. По фамилии = последнее слово из artists.name_ru (формат «Имя Фамилия»).
+        # Artwork.id в конце — стабильный порядок при равных ключах (иначе «следующая»
+        # в карточке может прыгать: у импортированных работ одинаковый created_at).
+        if self.sort == "last_name":
+            stmt = stmt.join(Artwork.artist).order_by(
+                surname_expr(Artist.name_ru),
+                Artwork.inventory_number,
+                Artwork.id,
+            )
+        elif self.sort == "inventory":
+            stmt = stmt.order_by(Artwork.inventory_number, Artwork.id)
+        elif self.sort == "price_asc":
+            stmt = stmt.order_by(nullslast(Artwork.sale_price.asc()), Artwork.id)
+        elif self.sort == "price_desc":
+            stmt = stmt.order_by(nullslast(Artwork.sale_price.desc()), Artwork.id)
+        else:
+            stmt = stmt.order_by(Artwork.created_at.desc(), Artwork.id.desc())
+        return stmt
+
+
 @router.get("/", response_model=list[ArtworkListOut])
 async def list_artworks(
-    status: str | None = None,
-    artist_id: int | None = None,
-    technique_id: int | None = None,
-    year_from: int | None = None,
-    year_to: int | None = None,
-    is_framed: bool | None = None,
-    tag: str | None = None,
-    price_from: float | None = None,
-    price_to: float | None = None,
-    room_id: int | None = None,
-    warehouse_id: int | None = None,
-    rack_id: int | None = None,
-    shelf_id: int | None = None,
-    q: str | None = None,
-    sort: str | None = None,
+    filters: ArtworkFilters = Depends(),
     limit: int = Query(50, le=200),
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    stmt = (
+    stmt = filters.apply(
         select(Artwork)
         .options(
             selectinload(Artwork.artist),
@@ -120,60 +205,6 @@ async def list_artworks(
         .limit(limit)
         .offset(offset)
     )
-    if status:
-        stmt = stmt.where(Artwork.status == _parse_status(status))
-    if artist_id:
-        stmt = stmt.where(Artwork.artist_id == artist_id)
-    if technique_id:
-        stmt = stmt.join(Artwork.techniques).where(Technique.id == technique_id)
-    if year_from is not None:
-        stmt = stmt.where(Artwork.year >= year_from)
-    if year_to is not None:
-        stmt = stmt.where(Artwork.year <= year_to)
-    if is_framed is not None:
-        stmt = stmt.where(Artwork.is_framed == is_framed)
-    if tag:
-        stmt = stmt.where(Artwork.tags.any(tag))
-    if price_from is not None:
-        stmt = stmt.where(Artwork.sale_price >= price_from)
-    if price_to is not None:
-        stmt = stmt.where(Artwork.sale_price <= price_to)
-    if room_id is not None:
-        stmt = stmt.where(Artwork.room_id == room_id)
-    if warehouse_id is not None:
-        stmt = stmt.where(Artwork.warehouse_id == warehouse_id)
-    if rack_id is not None:
-        stmt = stmt.where(Artwork.rack_id == rack_id)
-    if shelf_id is not None:
-        stmt = stmt.where(Artwork.shelf_id == shelf_id)
-    if q:
-        from sqlalchemy import or_ as sa_or
-        q_clean = q.strip().lstrip("№#").strip()
-        if q_clean.isdigit():
-            stmt = stmt.where(Artwork.inventory_number == int(q_clean))
-        else:
-            q_like = f"%{_escape_like(q)}%"
-            stmt = stmt.where(sa_or(
-                Artwork.title.ilike(q_like, escape="\\"),
-                Artwork.description.ilike(q_like, escape="\\"),
-                Artwork.artist.has(Artist.name_ru.ilike(q_like, escape="\\")),
-                Artwork.artist.has(Artist.name_en.ilike(q_like, escape="\\")),
-            ))
-
-    # Сортировка. По фамилии = последнее слово из artists.name_ru (формат «Имя Фамилия»).
-    if sort == "last_name":
-        stmt = stmt.join(Artwork.artist).order_by(
-            surname_expr(Artist.name_ru),
-            Artwork.inventory_number,
-        )
-    elif sort == "inventory":
-        stmt = stmt.order_by(Artwork.inventory_number)
-    elif sort == "price_asc":
-        stmt = stmt.order_by(nullslast(Artwork.sale_price.asc()))
-    elif sort == "price_desc":
-        stmt = stmt.order_by(nullslast(Artwork.sale_price.desc()))
-    else:
-        stmt = stmt.order_by(Artwork.created_at.desc())
 
     results = (await db.execute(stmt)).scalars().all()
     out = []
@@ -304,6 +335,29 @@ async def create_artwork(
     )
     artwork = (await db.execute(stmt)).scalar_one()
     return _mask_for_role(ArtworkOut.model_validate(artwork), user)
+
+
+@router.get("/{artwork_id}/neighbors/")
+async def artwork_neighbors(
+    artwork_id: int,
+    filters: ArtworkFilters = Depends(),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
+    """Предыдущая/следующая работа в том же порядке и с теми же фильтрами, что и список.
+    Если работа под фильтры не попадает (открыли по прямой ссылке) — порядок по умолчанию."""
+    ids = list((await db.execute(filters.apply(select(Artwork.id)))).scalars().all())
+    if artwork_id not in ids:
+        ids = list((await db.execute(ArtworkFilters().apply(select(Artwork.id)))).scalars().all())
+    if artwork_id not in ids:
+        raise HTTPException(status_code=404, detail="Artwork not found")
+    i = ids.index(artwork_id)
+    return {
+        "prev_id": ids[i - 1] if i > 0 else None,
+        "next_id": ids[i + 1] if i + 1 < len(ids) else None,
+        "position": i + 1,
+        "total": len(ids),
+    }
 
 
 @router.get("/{artwork_id}/", response_model=ArtworkOut)
@@ -469,6 +523,8 @@ async def analyze_image(
     db: AsyncSession = Depends(get_db),
 ):
     """AI-анализ фото: возвращает предзаполненные поля для карточки."""
+    if not await is_ai_enabled(db):
+        raise HTTPException(status_code=403, detail="AI-распознавание выключено в настройках")
     image_bytes = await file.read()
     try:
         ai_result = await analyze_artwork_image(image_bytes, file.content_type)

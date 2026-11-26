@@ -12,7 +12,14 @@ DEFAULTS: dict[str, str] = {
     "pdf_logo_url": "",
     "pdf_watermark_enabled": "false",
     "pdf_watermark_text": "",
+    # AI-распознавание фото при добавлении работы. По умолчанию выключено:
+    # клиент (2026-11-26) — «в 90% случаев выдаёт ошибки, проще вписать руками».
+    "ai_enabled": "false",
 }
+
+
+async def is_ai_enabled(db: AsyncSession) -> bool:
+    return (await get_setting(db, "ai_enabled")).lower() == "true"
 
 
 async def get_all_settings(db: AsyncSession) -> dict[str, str]:

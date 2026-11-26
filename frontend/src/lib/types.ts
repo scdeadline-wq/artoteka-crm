@@ -167,6 +167,7 @@ export interface AppSettings {
   pdf_logo_url: string | null;
   pdf_watermark_enabled: boolean;
   pdf_watermark_text: string | null;
+  ai_enabled: boolean;
   currencies: Record<string, string>;
 }
 

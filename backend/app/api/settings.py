@@ -19,6 +19,7 @@ def _to_out(values: dict[str, str]) -> SettingsOut:
         pdf_logo_url=values.get("pdf_logo_url") or None,
         pdf_watermark_enabled=(values.get("pdf_watermark_enabled") or "").lower() == "true",
         pdf_watermark_text=values.get("pdf_watermark_text") or None,
+        ai_enabled=(values.get("ai_enabled") or "").lower() == "true",
         currencies=CURRENCY_SYMBOLS,
     )
 
@@ -49,6 +50,8 @@ async def update_settings(
         to_store["pdf_watermark_enabled"] = "true" if data["pdf_watermark_enabled"] else "false"
     if "pdf_watermark_text" in data:
         to_store["pdf_watermark_text"] = (data["pdf_watermark_text"] or "").strip()
+    if "ai_enabled" in data and data["ai_enabled"] is not None:
+        to_store["ai_enabled"] = "true" if data["ai_enabled"] else "false"
     if to_store:
         await set_settings(db, to_store)
     return _to_out(await get_all_settings(db))

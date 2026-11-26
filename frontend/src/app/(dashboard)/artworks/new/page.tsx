@@ -3,11 +3,14 @@
 import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Upload, Sparkles, Loader2, X, Check, Wand2, ExternalLink, Plus } from "lucide-react";
+import { Upload, Sparkles, Loader2, X, Check, Wand2, ExternalLink } from "lucide-react";
 import api from "@/lib/api";
 import { useAuthStore, isAdmin as isAdminRole } from "@/lib/store";
 import type { Artist, Technique, Room, StorageOption } from "@/lib/types";
-import { useDefaultCurrency } from "@/lib/useSettings";
+import { useDefaultCurrency, useSettings } from "@/lib/useSettings";
+import ArtistPicker from "@/components/artist-picker";
+import TechniquePicker from "@/components/technique-picker";
+import { duplicateArtist, errorText } from "@/lib/errors";
 import { SUPPORTED_CURRENCIES } from "@/lib/currency";
 
 type Step = "upload" | "review";
@@ -42,9 +45,10 @@ export default function NewArtworkPage() {
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminRole(user);
   const defaultCurrency = useDefaultCurrency();
+  // AI-распознавание выключено по умолчанию (Настройки → AI). Пока настройки
+  // грузятся, считаем выключенным — не дёргаем платный анализ зря.
+  const aiEnabled = !!useSettings().data?.ai_enabled;
   const [step, setStep] = useState<Step>("upload");
-  const [newTech, setNewTech] = useState("");
-  const [manualArtist, setManualArtist] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -151,34 +155,31 @@ export default function NewArtworkPage() {
     },
   });
 
-  // Добавить свою технику в справочник и сразу отметить её
-  const addTechnique = useMutation({
-    mutationFn: async (name: string) => {
-      const { data } = await api.post("/techniques", { name });
-      return data as Technique;
-    },
-    onSuccess: (tech) => {
-      queryClient.invalidateQueries({ queryKey: ["techniques"] });
-      setForm((f) => ({
-        ...f,
-        technique_ids: f.technique_ids.includes(tech.id)
-          ? f.technique_ids
-          : [...f.technique_ids, tech.id],
-      }));
-      setNewTech("");
-    },
-  });
+  // Добавить свою технику в справочник (бэк вернёт существующую, если такая уже есть)
+  async function createTechnique(name: string): Promise<Technique> {
+    const { data } = await api.post("/techniques", { name });
+    queryClient.invalidateQueries({ queryKey: ["techniques"] });
+    return data as Technique;
+  }
 
   // Создание работы
   const create = useMutation({
     mutationFn: async () => {
       // Если новый художник — создадим его сначала
       let artistId = form.artist_id;
-      if (!artistId && form.new_artist_name) {
-        const { data: newArtist } = await api.post("/artists", {
-          name_ru: form.new_artist_name,
-        });
-        artistId = newArtist.id;
+      if (!artistId && form.new_artist_name.trim()) {
+        try {
+          const { data: newArtist } = await api.post("/artists", {
+            name_ru: form.new_artist_name.trim(),
+          });
+          artistId = newArtist.id;
+        } catch (e) {
+          // Такой художник уже есть (другой регистр/порядок слов) — берём существующего
+          const existing = duplicateArtist(e);
+          if (!existing) throw e;
+          artistId = existing.id;
+        }
+        queryClient.invalidateQueries({ queryKey: ["artists"] });
       }
 
       const payload: Record<string, unknown> = {
@@ -240,8 +241,8 @@ export default function NewArtworkPage() {
       }
       router.push("/artworks");
     },
-    onError: (e: { response?: { data?: { detail?: string } } }) => {
-      setErrMsg(e?.response?.data?.detail || "Не удалось создать работу");
+    onError: (e) => {
+      setErrMsg(errorText(e, "Не удалось создать работу"));
     },
   });
 
@@ -253,29 +254,16 @@ export default function NewArtworkPage() {
         handleFile(file);
       }
     },
-    []
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [aiEnabled]
   );
 
   function handleFile(file: File) {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
-    analyze.mutate(file);
+    if (aiEnabled) analyze.mutate(file);
+    else setStep("review");
   }
-
-  function toggleTechnique(id: number) {
-    setForm((f) => ({
-      ...f,
-      technique_ids: f.technique_ids.includes(id)
-        ? f.technique_ids.filter((t) => t !== id)
-        : [...f.technique_ids, id],
-    }));
-  }
-
-  const grouped = techniques.reduce<Record<string, Technique[]>>((acc, t) => {
-    const cat = t.category || "Прочее";
-    (acc[cat] = acc[cat] || []).push(t);
-    return acc;
-  }, {});
 
   // === Шаг 1: Загрузка фото ===
   if (step === "upload") {
@@ -337,10 +325,12 @@ export default function NewArtworkPage() {
                 Перетащи фото или нажми для загрузки
               </p>
               <p className="mb-6 text-sm text-gray-400">
-                AI автоматически определит технику, художника и заполнит карточку
+                {aiEnabled
+                  ? "AI автоматически определит технику, художника и заполнит карточку"
+                  : "Потом заполните карточку: художник, техника, размеры"}
               </p>
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-gray-900 px-6 py-3 text-sm font-medium text-white hover:bg-gray-800">
-                <Sparkles size={16} />
+                {aiEnabled ? <Sparkles size={16} /> : <Upload size={16} />}
                 Загрузить фото
                 <input
                   type="file"
@@ -502,7 +492,7 @@ export default function NewArtworkPage() {
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
                 className="w-full rounded-lg border px-3 py-2 text-sm"
-                placeholder="AI подставит автоматически"
+                placeholder={aiSuggestion ? "AI подставит автоматически" : "Название работы"}
               />
             </div>
 
@@ -518,56 +508,11 @@ export default function NewArtworkPage() {
                     </span>
                   )}
               </label>
-              {manualArtist || (form.new_artist_name && !form.artist_id) ? (
-                <div className="flex gap-2">
-                  <input
-                    value={form.new_artist_name}
-                    onChange={(e) =>
-                      setForm({ ...form, new_artist_name: e.target.value, artist_id: 0 })
-                    }
-                    className="flex-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm"
-                    placeholder="Имя нового художника"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualArtist(false);
-                      setForm({ ...form, new_artist_name: "" });
-                    }}
-                    className="rounded-lg border px-3 py-2 text-xs text-gray-500"
-                  >
-                    Из базы
-                  </button>
-                </div>
-              ) : (
-                <select
-                  value={form.artist_id}
-                  onChange={(e) => {
-                    if (e.target.value === "new") {
-                      setManualArtist(true);
-                      setForm({ ...form, artist_id: 0 });
-                      return;
-                    }
-                    setForm({
-                      ...form,
-                      artist_id: Number(e.target.value),
-                      new_artist_name: "",
-                    });
-                  }}
-                  className="w-full rounded-lg border px-3 py-2 text-sm"
-                  required={!form.new_artist_name}
-                >
-                  <option value={0}>Выберите художника</option>
-                  {artists.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name_ru}
-                      {a.name_en ? ` (${a.name_en})` : ""}
-                    </option>
-                  ))}
-                  <option value="new">+ Добавить нового художника…</option>
-                </select>
-              )}
+              <ArtistPicker
+                artists={artists}
+                value={{ artist_id: form.artist_id, new_artist_name: form.new_artist_name }}
+                onChange={(v) => setForm((f) => ({ ...f, ...v }))}
+              />
             </div>
           </div>
         </div>
@@ -604,7 +549,7 @@ export default function NewArtworkPage() {
                   setForm({ ...form, condition: e.target.value })
                 }
                 className="w-full rounded-lg border px-3 py-2 text-sm"
-                placeholder="AI заполнит"
+                placeholder={aiSuggestion ? "AI заполнит" : ""}
               />
             </div>
           </div>
@@ -613,7 +558,7 @@ export default function NewArtworkPage() {
             <div>
               <label className="mb-1 block text-xs text-gray-500">
                 Высота (см)
-                {form.height_cm && <span className="ml-1 text-amber-600">AI</span>}
+                {aiSuggestion?.height_cm && <span className="ml-1 text-amber-600">AI</span>}
               </label>
               <input
                 type="number"
@@ -629,7 +574,7 @@ export default function NewArtworkPage() {
             <div>
               <label className="mb-1 block text-xs text-gray-500">
                 Ширина (см)
-                {form.width_cm && <span className="ml-1 text-amber-600">AI</span>}
+                {aiSuggestion?.width_cm && <span className="ml-1 text-amber-600">AI</span>}
               </label>
               <input
                 type="number"
@@ -647,61 +592,12 @@ export default function NewArtworkPage() {
           {/* Техника */}
           <div className="mb-4">
             <label className="mb-2 block text-xs text-gray-500">Техника</label>
-            <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border p-3">
-              {Object.entries(grouped).length === 0 && (
-                <p className="text-xs text-gray-400">Справочник пуст — добавьте свою технику ниже</p>
-              )}
-              {Object.entries(grouped).map(([cat, techs]) => (
-                <div key={cat}>
-                  <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">
-                    {cat}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {techs.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => toggleTechnique(t.id)}
-                        className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs transition-colors ${
-                          form.technique_ids.includes(t.id)
-                            ? "bg-gray-900 text-white"
-                            : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                        }`}
-                      >
-                        {form.technique_ids.includes(t.id) && (
-                          <Check size={10} />
-                        )}
-                        {t.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {/* Своя техника */}
-            <div className="mt-2 flex gap-2">
-              <input
-                value={newTech}
-                onChange={(e) => setNewTech(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    if (newTech.trim()) addTechnique.mutate(newTech.trim());
-                  }
-                }}
-                placeholder="Своя техника (напр. «Левкас, темпера»)"
-                className="flex-1 rounded-lg border px-3 py-2 text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => newTech.trim() && addTechnique.mutate(newTech.trim())}
-                disabled={!newTech.trim() || addTechnique.isPending}
-                className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              >
-                {addTechnique.isPending ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                Добавить
-              </button>
-            </div>
+            <TechniquePicker
+              techniques={techniques}
+              selectedIds={form.technique_ids}
+              onChange={(ids) => setForm((f) => ({ ...f, technique_ids: ids }))}
+              onCreate={createTechnique}
+            />
           </div>
 
           {/* Стиль / направление — редактируемый */}

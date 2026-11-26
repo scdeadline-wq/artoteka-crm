@@ -135,6 +135,11 @@ class CRMClient:
     async def create_artist(self, name_ru: str, name_en: str | None = None) -> dict[str, Any]:
         payload = {"name_ru": name_ru, "name_en": name_en}
         response = await self._request("POST", "/artists/", json=payload)
+        if response.status_code == 409:
+            # Такой художник уже есть (другой регистр/порядок слов/ё) — берём существующего
+            detail = response.json().get("detail") or {}
+            if isinstance(detail, dict) and detail.get("artist"):
+                return detail["artist"]
         response.raise_for_status()
         return response.json()
 

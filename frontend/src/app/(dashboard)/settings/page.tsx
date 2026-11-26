@@ -30,6 +30,7 @@ export default function SettingsPage() {
     pdf_logo_url: "",
     pdf_watermark_enabled: false,
     pdf_watermark_text: "",
+    ai_enabled: false,
   });
   const [saved, setSaved] = useState(false);
 
@@ -41,6 +42,7 @@ export default function SettingsPage() {
         pdf_logo_url: data.pdf_logo_url || "",
         pdf_watermark_enabled: data.pdf_watermark_enabled,
         pdf_watermark_text: data.pdf_watermark_text || "",
+        ai_enabled: !!data.ai_enabled,
       });
     }
   }, [data]);
@@ -148,6 +150,22 @@ export default function SettingsPage() {
               placeholder="Текст водяного знака (по умолчанию — название галереи)"
             />
           )}
+        </div>
+
+        <div className="border-t pt-5">
+          <h2 className="mb-3 text-sm font-semibold text-gray-700">AI</h2>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={form.ai_enabled}
+              onChange={(e) => setForm({ ...form, ai_enabled: e.target.checked })}
+            />
+            AI-распознавание фото при добавлении работы
+          </label>
+          <p className="mt-1 text-xs text-gray-400">
+            Если включено — после загрузки фото AI пытается сам заполнить художника, технику, год и размеры.
+            Если выключено — фото просто прикрепляется, карточка заполняется вручную.
+          </p>
         </div>
 
         <div className="flex items-center gap-3 border-t pt-5">
