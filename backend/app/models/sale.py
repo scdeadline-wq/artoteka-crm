@@ -12,7 +12,7 @@ class Sale(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     artwork_id: Mapped[int] = mapped_column(ForeignKey("artworks.id"))
-    client_id: Mapped[int] = mapped_column(ForeignKey("clients.id"))
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id"))
     referral_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id"), default=None)
     sold_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     referral_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
@@ -21,5 +21,5 @@ class Sale(Base):
     sold_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     artwork: Mapped["Artwork"] = relationship()
-    client: Mapped["Client"] = relationship(back_populates="purchases", foreign_keys=[client_id])
+    client: Mapped["Client | None"] = relationship(back_populates="purchases", foreign_keys=[client_id])
     referral: Mapped["Client | None"] = relationship(foreign_keys=[referral_id])

@@ -37,6 +37,9 @@ class Settings(BaseSettings):
 
     # Telegram
     telegram_bot_token: str = ""
+    allowed_telegram_ids: str = ""
+    admin_telegram_ids: str = ""
+    crm_user_email: str = ""
 
     # Airtable (read-only импорт каталога П. Давтяна)
     airtable_token: str = ""

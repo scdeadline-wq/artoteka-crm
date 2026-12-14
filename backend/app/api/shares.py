@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.auth import get_current_user
-from app.models import Artwork, ArtworkStatus, ShareLink, User
+from app.models import Artist, Artwork, ArtworkStatus, ShareLink, User
 from app.schemas.share import (
     ShareLinkCreate, ShareLinkUpdate, ShareLinkOut, PublicArtwork, PublicShareOut,
 )
@@ -31,7 +31,9 @@ def _share_filter(stmt, link: ShareLink):
     else:
         stmt = stmt.where(Artwork.status.in_(PUBLIC_STATUSES))
     if link.artist_ids:
-        stmt = stmt.where(Artwork.artist_id.in_(link.artist_ids))
+        stmt = stmt.where(
+            Artwork.artist_id.in_(link.artist_ids) | Artwork.coauthors.any(Artist.id.in_(link.artist_ids))
+        )
     if link.tags:
         stmt = stmt.where(Artwork.tags.overlap(link.tags))
     return stmt
@@ -151,7 +153,7 @@ async def public_share(token: str, db: AsyncSession = Depends(get_db)):
         out.append(PublicArtwork(
             id=aw.id,
             title=aw.title,
-            artist_name=aw.artist.name_ru if aw.artist else None,
+            artist_name=aw.artist_names if aw.artist else None,
             year=aw.year_text or (str(aw.year) if aw.year else None),
             height_cm=float(aw.height_cm) if aw.height_cm is not None else None,
             width_cm=float(aw.width_cm) if aw.width_cm is not None else None,

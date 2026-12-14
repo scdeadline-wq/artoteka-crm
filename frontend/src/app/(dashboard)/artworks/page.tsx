@@ -391,7 +391,7 @@ function ArtworksContent() {
               </div>
               <div className="p-3 sm:p-4">
                 <p className="text-sm font-semibold text-gray-900 group-hover:text-blue-600 break-words">
-                  {aw.artist.name_ru}
+                  {(aw.artists ?? [aw.artist]).map((a) => a.name_ru).join(", ")}
                 </p>
                 <p className="mt-0.5 text-xs text-gray-600 break-words">
                   {aw.title || "Без названия"}

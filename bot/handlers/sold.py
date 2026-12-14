@@ -34,7 +34,7 @@ async def _enter_sold_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, i
     context.user_data["sold_artwork"] = artwork
 
     msg = format_artwork_card(artwork, is_admin=is_admin(update))
-    msg += "\n\nКто покупатель? Введи имя — поищу в базе клиентов.\nИли /skip для дилера."
+    msg += "\n\nКто покупатель? Введи имя — поищу в базе клиентов.\nИли /skip без указания покупателя."
     await update.message.reply_text(msg, parse_mode="HTML")
     return CHOOSE_BUYER
 
@@ -65,7 +65,7 @@ async def choose_buyer(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Имя покупателя текстом → поиск по базе → кнопки с найденными + «Создать нового»."""
     text = update.message.text.strip()
     if not text:
-        await update.message.reply_text("Введи имя покупателя или /skip для дилера.")
+        await update.message.reply_text("Введи имя покупателя или /skip без указания покупателя.")
         return CHOOSE_BUYER
 
     context.user_data["buyer_query"] = text
@@ -118,15 +118,8 @@ async def buyer_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def skip_buyer(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Дилер — создаём/находим спец. клиента 'Дилер (без имени покупателя)'."""
-    clients = await crm.list_clients(query="дилер")
-    dealer = next((c for c in clients if c["name"].lower().startswith("дилер")), None)
-    if not dealer:
-        dealer = await crm.create_client({"name": "Дилер (без имени)", "client_type": "dealer"})
-    context.user_data["sold_client_id"] = dealer["id"]
-    await update.message.reply_text(
-        "Покупатель: Дилер\n\nЦена продажи?"
-    )
+    context.user_data["sold_client_id"] = None
+    await update.message.reply_text("Без указания покупателя. Цена продажи?")
     return ENTER_PRICE
 
 

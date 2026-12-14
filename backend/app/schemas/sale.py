@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 class SaleCreate(BaseModel):
     artwork_id: int
-    client_id: int
+    client_id: int | None = None
     referral_id: int | None = None
     sold_price: Decimal
     referral_fee: Decimal | None = None
@@ -19,8 +19,8 @@ class SaleOut(BaseModel):
     artwork_id: int
     artwork_title: str | None = None
     artist_name: str | None = None
-    client_id: int
-    client_name: str
+    client_id: int | None
+    client_name: str | None
     referral_id: int | None
     referral_name: str | None = None
     sold_price: Decimal

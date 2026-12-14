@@ -31,6 +31,15 @@ artwork_techniques = Table(
 )
 
 
+# Основной автор остаётся в artist_id для совместимости с импортом и ботом.
+artwork_coauthors = Table(
+    "artwork_coauthors",
+    Base.metadata,
+    Column("artwork_id", Integer, ForeignKey("artworks.id", ondelete="CASCADE"), primary_key=True),
+    Column("artist_id", Integer, ForeignKey("artists.id"), primary_key=True, index=True),
+)
+
+
 class Artwork(Base):
     __tablename__ = "artworks"
 
@@ -73,6 +82,18 @@ class Artwork(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     artist: Mapped["Artist"] = relationship(back_populates="artworks")
+    coauthors: Mapped[list["Artist"]] = relationship(
+        secondary=artwork_coauthors, lazy="selectin", order_by="Artist.id"
+    )
+
+    @property
+    def artists(self) -> list["Artist"]:
+        return [self.artist, *self.coauthors]
+
+    @property
+    def artist_names(self) -> str:
+        return ", ".join(a.name_ru for a in self.artists)
+
     techniques: Mapped[list["Technique"]] = relationship(secondary=artwork_techniques)
     images: Mapped[list["Image"]] = relationship(back_populates="artwork", cascade="all, delete-orphan")
     attachments: Mapped[list["ArtworkAttachment"]] = relationship(back_populates="artwork", cascade="all, delete-orphan")

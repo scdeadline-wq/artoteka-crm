@@ -53,6 +53,13 @@ class CRMClient:
             response = await self._client.request(method, url, headers=headers, **kwargs)
         return response
 
+    async def telegram_allowed(self, uid: int) -> bool:
+        response = await self._request(
+            "POST", "/telegram-access/check/", json={"telegram_id": uid}, timeout=5.0,
+        )
+        response.raise_for_status()
+        return response.json()["allowed"] is True
+
     async def analyze_image(self, image_bytes: bytes, filename: str = "photo.jpg") -> dict[str, Any]:
         files = {"file": (filename, image_bytes, "image/jpeg")}
         response = await self._request("POST", "/artworks/analyze-image/", files=files)

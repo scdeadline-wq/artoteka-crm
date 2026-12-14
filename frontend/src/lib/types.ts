@@ -39,6 +39,7 @@ export interface Artwork {
   inventory_number: number;
   title: string | null;
   artist: Artist;
+  artists: Artist[];
   year: number | null;
   year_text: string | null;
   edition: string | null;
@@ -81,6 +82,7 @@ export interface ArtworkListItem {
   inventory_number: number;
   title: string | null;
   artist: Artist;
+  artists: Artist[];
   status: string;
   sale_price: number | null;
   currency: string;
@@ -138,8 +140,8 @@ export interface Sale {
   artwork_id: number;
   artwork_title: string | null;
   artist_name: string | null;
-  client_id: number;
-  client_name: string;
+  client_id: number | null;
+  client_name: string | null;
   referral_id: number | null;
   referral_name: string | null;
   sold_price: number;

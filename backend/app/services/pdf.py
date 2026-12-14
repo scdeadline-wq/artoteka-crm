@@ -1,7 +1,7 @@
 """Рендер карточки произведения в PDF через weasyprint.
 
 Принимает уже загруженный объект Artwork со всеми relationship'ами
-(artist, techniques, images, room). Первичную (не-внутреннюю) картинку
+(artist, techniques, images, room). Все открытые фотографии
 встраивает в PDF как base64-dataURL.
 
 PDF — артефакт для клиента, поэтому настраивается: что включать (провенанс,
@@ -67,16 +67,11 @@ def _fetch_photo_data_url(url: str) -> str | None:
     return f"data:image/jpeg;base64,{base64.b64encode(data).decode()}"
 
 
-def _image_data_url(artwork: Artwork) -> str | None:
+def _image_data_urls(artwork: Artwork) -> list[str]:
     # В клиентский PDF — только не-внутренние фото
     images = [i for i in (artwork.images or []) if not getattr(i, "is_internal", False)]
-    images.sort(key=lambda i: (not i.is_primary, i.sort_order))
-    # Если главное фото битое/нечитаемое — пробуем следующие
-    for image in images:
-        img = _fetch_photo_data_url(image.url or "")
-        if img:
-            return img
-    return None
+    images.sort(key=lambda i: (not i.is_primary, i.sort_order, i.id))
+    return [url for image in images if (url := _fetch_photo_data_url(image.url))]
 
 
 def _logo_data_url(logo_url: str | None) -> str | None:
@@ -142,9 +137,8 @@ def _html(
     logo_url: str | None,
     watermark_text: str | None,
 ) -> str:
-    artist = artwork.artist
-    artist_name = (artist.name_ru if artist else None) or "—"
-    artist_en = (artist.name_en if artist else None) or ""
+    artist_name = artwork.artist_names
+    artist_en = ", ".join(a.name_en for a in artwork.artists if a.name_en)
     title = artwork.title or "Без названия"
     techs = ", ".join(t.name for t in (artwork.techniques or [])) or "—"
     size = _fmt_size(artwork)
@@ -159,8 +153,14 @@ def _html(
     year = artwork.year_text or artwork.year or "—"
     cur = artwork.currency
 
-    img = _image_data_url(artwork)
-    if img:
+    photos = _image_data_urls(artwork)
+    extra_pages = "".join(
+        f'<div class="photo-page"><div class="header"><span class="inv">№ {artwork.inventory_number}</span>'
+        f'<span>{index} / {len(photos)}</span></div><img src="{url}" alt=""/></div>'
+        for index, url in enumerate(photos[1:], 2)
+    )
+    if photos:
+        img = photos[0]
         img_block = f'<img class="image" src="{img}" alt=""/>'
     elif artwork.images and all(getattr(i, "is_internal", False) for i in artwork.images):
         # Частая ловушка: фото загружено как «внутреннее» — в клиентский PDF оно не идёт
@@ -194,6 +194,8 @@ def _html(
   .logo {{ max-height: 1.2cm; max-width: 5cm; }}
   .inv {{ font-size: 11pt; font-weight: bold; color: #111827; letter-spacing: 0.5px; }}
   .image {{ display: block; max-width: 100%; max-height: 11cm; margin: 0 auto 16px; }}
+  .photo-page {{ break-before: page; break-inside: avoid; }}
+  .photo-page img {{ display: block; max-width: 100%; max-height: 23cm; margin: 0 auto; }}
   .image-stub {{
     height: 6cm; display: flex; align-items: center; justify-content: center;
     background: #f3f4f6; color: #9ca3af; margin-bottom: 16px; border-radius: 4px;
@@ -246,6 +248,7 @@ def _html(
   {f'<div class="price">Цена продажи: {escape(_fmt_price(artwork.sale_price, cur))}</div>' if (include_sale_price and artwork.sale_price) else ''}
 
   <div class="footer">{escape(gallery_name)}</div>
+  {extra_pages}
   </div>
 </body></html>"""
 

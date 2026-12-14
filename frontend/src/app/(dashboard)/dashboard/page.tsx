@@ -130,7 +130,7 @@ export default function DashboardPage() {
                     {s.artwork_title || `#${s.artwork_id}`}
                     {s.artist_name ? <span className="text-gray-400"> — {s.artist_name}</span> : null}
                   </Link>
-                  <span className="hidden truncate text-xs text-gray-500 sm:block">{s.client_name}</span>
+                  <span className="hidden truncate text-xs text-gray-500 sm:block">{s.client_name ?? "Без покупателя"}</span>
                   <span className="whitespace-nowrap font-semibold text-gray-900">
                     {formatPrice(s.sold_price, s.currency)}
                   </span>

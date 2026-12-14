@@ -31,7 +31,11 @@ router = APIRouter()
 
 
 async def _next_inventory_number(db: AsyncSession) -> int:
-    result = await db.execute(select(func.coalesce(func.max(Artwork.inventory_number), 0)))
+    # Номера работ в корзине остаются занятыми и нужны при восстановлении.
+    result = await db.execute(
+        select(func.coalesce(func.max(Artwork.inventory_number), 0))
+        .execution_options(include_deleted=True)
+    )
     return result.scalar() + 1
 
 
@@ -130,7 +134,7 @@ class ArtworkFilters:
         if self.status:
             stmt = stmt.where(Artwork.status == _parse_status(self.status))
         if self.artist_id:
-            stmt = stmt.where(Artwork.artist_id == self.artist_id)
+            stmt = stmt.where((Artwork.artist_id == self.artist_id) | Artwork.coauthors.any(Artist.id == self.artist_id))
         if self.technique_id:
             stmt = stmt.join(Artwork.techniques).where(Technique.id == self.technique_id)
         if self.year_from is not None:
@@ -163,6 +167,10 @@ class ArtworkFilters:
                 stmt = stmt.where(sa_or(
                     Artwork.title.ilike(q_like, escape="\\"),
                     Artwork.description.ilike(q_like, escape="\\"),
+                    Artwork.coauthors.any(sa_or(
+                        Artist.name_ru.ilike(q_like, escape="\\"),
+                        Artist.name_en.ilike(q_like, escape="\\"),
+                    )),
                     Artwork.artist.has(Artist.name_ru.ilike(q_like, escape="\\")),
                     Artwork.artist.has(Artist.name_en.ilike(q_like, escape="\\")),
                 ))
@@ -217,6 +225,7 @@ async def list_artworks(
             inventory_number=aw.inventory_number,
             title=aw.title,
             artist=aw.artist,
+            artists=aw.artists,
             status=aw.status.value,
             sale_price=aw.sale_price,
             currency=aw.currency,
@@ -263,6 +272,7 @@ async def list_trashed_artworks(
             "id": aw.id,
             "inventory_number": aw.inventory_number,
             "title": aw.title,
+            "artist_names": aw.artist_names,
             "artist": {"id": aw.artist.id, "name_ru": aw.artist.name_ru, "name_en": aw.artist.name_en},
             "status": aw.status.value,
             "sale_price": float(aw.sale_price) if aw.sale_price is not None else None,
@@ -273,6 +283,16 @@ async def list_trashed_artworks(
             "deleted_at": aw.deleted_at.isoformat() if aw.deleted_at else None,
         })
     return out
+
+
+async def _coauthors(db: AsyncSession, primary_id: int, ids: list[int]) -> list[Artist]:
+    wanted = set(ids) - {primary_id}
+    if not wanted:
+        return []
+    artists = list(await db.scalars(select(Artist).where(Artist.id.in_(wanted)).order_by(Artist.id)))
+    if len(artists) != len(wanted):
+        raise HTTPException(status_code=422, detail="Один из соавторов не найден")
+    return artists
 
 
 @router.post("/", response_model=ArtworkOut, status_code=201)
@@ -290,7 +310,7 @@ async def create_artwork(
         result = await db.execute(select(Technique).where(Technique.id.in_(body.technique_ids)))
         techniques = list(result.scalars().all())
 
-    data = body.model_dump(exclude={"technique_ids"})
+    data = body.model_dump(exclude={"technique_ids", "coauthor_ids"})
     data["status"] = _parse_status(data["status"])
     # Валюта: явная → дефолт из настроек
     data["currency"] = normalize_currency(data.get("currency")) if data.get("currency") else await get_default_currency(db)
@@ -302,6 +322,7 @@ async def create_artwork(
     for attempt in range(3):
         inv_num = await _next_inventory_number(db)
         artwork = Artwork(**data, inventory_number=inv_num, created_by_id=user.id)
+        artwork.coauthors = await _coauthors(db, body.artist_id, body.coauthor_ids)
         artwork.techniques = list(techniques)
         db.add(artwork)
         try:
@@ -314,7 +335,9 @@ async def create_artwork(
                     status_code=409,
                     detail="Не удалось выдать инвентарный номер (конфликт), попробуйте ещё раз",
                 )
-            # rollback экспайрит объекты сессии — перечитываем техники
+            # После rollback обращение к user.id или user.role без refresh
+            # вызовет неявный запрос и MissingGreenlet в AsyncSession.
+            await db.refresh(user)
             if body.technique_ids:
                 result = await db.execute(select(Technique).where(Technique.id.in_(body.technique_ids)))
                 techniques = list(result.scalars().all())
@@ -411,6 +434,17 @@ async def update_artwork(
 
     data = body.model_dump(exclude_unset=True)
     technique_ids = data.pop("technique_ids", None)
+    coauthor_ids = data.pop("coauthor_ids", None)
+    primary_id = data.pop("artist_id", artwork.artist_id)
+    if primary_id != artwork.artist_id:
+        artist = await db.get(Artist, primary_id) if primary_id else None
+        if not artist:
+            raise HTTPException(status_code=422, detail="Художник не найден")
+        artwork.artist = artist
+        if coauthor_ids is None:
+            coauthor_ids = [a.id for a in artwork.coauthors]
+    if coauthor_ids is not None:
+        artwork.coauthors = await _coauthors(db, primary_id, coauthor_ids)
 
     if "status" in data:
         data["status"] = _parse_status(data["status"])
@@ -989,7 +1023,7 @@ async def mockup_history(
             "id": m.id,
             "artwork_id": m.artwork_id,
             "artwork_title": m.artwork.title if m.artwork else None,
-            "artist_name": m.artwork.artist.name_ru if m.artwork and m.artwork.artist else None,
+            "artist_name": m.artwork.artist_names if m.artwork and m.artwork.artist else None,
             "room_url": m.room_image_url,
             "result_url": m.result_image_url,
             "created_at": m.created_at.isoformat(),

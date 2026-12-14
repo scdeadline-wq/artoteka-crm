@@ -74,7 +74,7 @@ async def export_sales(
             sale.sold_at.strftime("%d.%m.%Y") if sale.sold_at else "",
             artwork.inventory_number if artwork else "",
             (artwork.title or "") if artwork else "",
-            (artwork.artist.name_ru if artwork.artist else "") if artwork else "",
+            (artwork.artist_names if artwork.artist else "") if artwork else "",
             sale.client.name if sale.client else "",
             sale.sold_price,
             sale.currency or "USD",
@@ -110,8 +110,7 @@ async def create_sale(
     if artwork.status == ArtworkStatus.sold:
         raise HTTPException(status_code=400, detail="Artwork already sold")
 
-    client = await db.get(Client, body.client_id)
-    if not client:
+    if body.client_id is not None and not await db.get(Client, body.client_id):
         raise HTTPException(status_code=400, detail="Client not found")
 
     data = body.model_dump()
@@ -181,9 +180,9 @@ def _sale_to_out(sale: Sale, user: User) -> SaleOut:
         id=sale.id,
         artwork_id=sale.artwork_id,
         artwork_title=artwork.title if artwork else None,
-        artist_name=artwork.artist.name_ru if (artwork and artwork.artist) else None,
+        artist_name=artwork.artist_names if (artwork and artwork.artist) else None,
         client_id=sale.client_id,
-        client_name=sale.client.name,
+        client_name=sale.client.name if sale.client else None,
         referral_id=sale.referral_id,
         referral_name=sale.referral.name if sale.referral else None,
         sold_price=sale.sold_price,

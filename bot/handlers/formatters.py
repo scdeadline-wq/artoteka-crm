@@ -72,11 +72,15 @@ def _fmt_price(value, currency=None) -> str:
     return f"{amount} {currency_symbol(currency)}"
 
 
+def artist_names(a: dict) -> str:
+    artists = a.get("artists") or [a.get("artist") or {}]
+    return ", ".join(item.get("name_ru") or item.get("name_en") or "—" for item in artists)
+
+
 def format_artwork_card(a: dict, *, is_admin: bool = False) -> str:
     inv = a.get("inventory_number")
     title = a.get("title") or "(без названия)"
-    artist = a.get("artist") or {}
-    artist_name = artist.get("name_ru") or artist.get("name_en") or "—"
+    artist_name = artist_names(a)
     year = a.get("year_text") or a.get("year") or "—"
     techs = ", ".join(t.get("name", "") for t in (a.get("techniques") or [])) or "—"
     w = a.get("width_cm")
@@ -154,7 +158,7 @@ def short_row(a: dict) -> dict:
     return {
         "id": a["id"],
         "inv": a.get("inventory_number"),
-        "artist": (a.get("artist") or {}).get("name_ru"),
+        "artist": artist_names(a),
         "title": a.get("title"),
         "year": a.get("year_text") or a.get("year"),
         "status": a.get("status"),

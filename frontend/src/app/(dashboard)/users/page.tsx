@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Loader2, X, ShieldCheck } from "lucide-react";
+import TelegramAccess from "@/components/telegram-access";
 import api from "@/lib/api";
 import { useAuthStore, isAdmin as isAdminRole, isOwner as isOwnerRole, type UserRole } from "@/lib/store";
 
@@ -271,6 +272,7 @@ export default function UsersPage() {
           </table>
         </div>
       )}
+      <TelegramAccess />
     </div>
   );
 }

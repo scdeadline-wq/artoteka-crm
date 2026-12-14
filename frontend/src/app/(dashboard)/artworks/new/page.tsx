@@ -10,7 +10,8 @@ import type { Artist, Technique, Room, StorageOption } from "@/lib/types";
 import { useDefaultCurrency, useSettings } from "@/lib/useSettings";
 import ArtistPicker from "@/components/artist-picker";
 import TechniquePicker from "@/components/technique-picker";
-import { duplicateArtist, errorText } from "@/lib/errors";
+import { Coauthors, resolveArtists, type Coauthor } from "@/components/coauthors";
+import { errorText } from "@/lib/errors";
 import { SUPPORTED_CURRENCIES } from "@/lib/currency";
 
 type Step = "upload" | "review";
@@ -74,6 +75,7 @@ export default function NewArtworkPage() {
   });
   const storageBy = (kind: string) => storage.filter((s) => s.kind === kind);
 
+  const [coauthors, setCoauthors] = useState<Coauthor[]>([]);
   const [form, setForm] = useState({
     title: "",
     artist_id: 0,
@@ -165,26 +167,15 @@ export default function NewArtworkPage() {
   // Создание работы
   const create = useMutation({
     mutationFn: async () => {
-      // Если новый художник — создадим его сначала
-      let artistId = form.artist_id;
-      if (!artistId && form.new_artist_name.trim()) {
-        try {
-          const { data: newArtist } = await api.post("/artists", {
-            name_ru: form.new_artist_name.trim(),
-          });
-          artistId = newArtist.id;
-        } catch (e) {
-          // Такой художник уже есть (другой регистр/порядок слов) — берём существующего
-          const existing = duplicateArtist(e);
-          if (!existing) throw e;
-          artistId = existing.id;
-        }
-        queryClient.invalidateQueries({ queryKey: ["artists"] });
-      }
+      const authors = await resolveArtists({
+        artist_id: Number(form.artist_id),
+        new_artist_name: String(form.new_artist_name || ""),
+      }, coauthors);
+      queryClient.invalidateQueries({ queryKey: ["artists"] });
 
       const payload: Record<string, unknown> = {
         title: form.title || null,
-        artist_id: artistId,
+        ...authors,
         // Год текстом: backend сам выведет число для фильтров ("2016-2017" → 2016)
         year_text: form.year.trim() || null,
         edition: form.edition || null,
@@ -406,7 +397,7 @@ export default function NewArtworkPage() {
           // Защита от дабл-клика/повторного Enter — иначе создаются дубликаты
           if (create.isPending) return;
           // Валидация художника вручную: required на select с value=0 не срабатывает
-          if (!form.artist_id && !form.new_artist_name.trim()) {
+          if (!form.artist_id && !form.new_artist_name.trim() && !coauthors.some((a) => a.artist_id || a.new_artist_name.trim())) {
             setErrMsg("Выберите художника из базы или введите имя нового");
             return;
           }
@@ -513,6 +504,7 @@ export default function NewArtworkPage() {
                 value={{ artist_id: form.artist_id, new_artist_name: form.new_artist_name }}
                 onChange={(v) => setForm((f) => ({ ...f, ...v }))}
               />
+              <Coauthors artists={artists} value={coauthors} onChange={setCoauthors} />
             </div>
           </div>
         </div>

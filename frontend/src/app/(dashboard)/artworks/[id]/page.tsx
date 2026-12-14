@@ -15,7 +15,8 @@ import { STATUS_LABELS } from "@/lib/types";
 import { formatPrice, SUPPORTED_CURRENCIES } from "@/lib/currency";
 import ArtistPicker from "@/components/artist-picker";
 import TechniquePicker from "@/components/technique-picker";
-import { duplicateArtist, errorText } from "@/lib/errors";
+import { Coauthors, resolveArtists, type Coauthor } from "@/components/coauthors";
+import { errorText } from "@/lib/errors";
 import { readListParams } from "@/lib/artwork-nav";
 // import ArtworkMockup from "@/components/mockup";  // скрыто, image-модель недоступна
 
@@ -157,10 +158,14 @@ function ArtworkDetail({ id }: { id: string }) {
   }, [editing, anyModal, nav, router]);
 
   // Edit form state
+  const [coauthors, setCoauthors] = useState<Coauthor[]>([]);
   const [form, setForm] = useState<Record<string, unknown>>({});
 
   function startEdit() {
     if (!artwork) return;
+    setCoauthors((artwork.artists ?? [artwork.artist]).slice(1).map((a) => ({
+      key: String(a.id), artist_id: a.id, new_artist_name: "",
+    })));
     setForm({
       title: artwork.title || "",
       artist_id: artwork.artist.id,
@@ -197,25 +202,15 @@ function ArtworkDetail({ id }: { id: string }) {
 
   const updateMutation = useMutation({
     mutationFn: async () => {
-      // Новый художник, которого нет в базе — создаём и берём его id
-      let artistId = Number(form.artist_id) || 0;
-      const newArtistName = ((form.new_artist_name as string) || "").trim();
-      if (!artistId && newArtistName) {
-        try {
-          const { data: newArtist } = await api.post("/artists", { name_ru: newArtistName });
-          artistId = newArtist.id;
-        } catch (e) {
-          // Такой художник уже есть (другой регистр/порядок слов) — берём существующего
-          const existing = duplicateArtist(e);
-          if (!existing) throw e;
-          artistId = existing.id;
-        }
-      }
-      if (!artistId) throw new Error("no-artist");
+      const authors = await resolveArtists({
+        artist_id: Number(form.artist_id),
+        new_artist_name: String(form.new_artist_name || ""),
+      }, coauthors);
+      queryClient.invalidateQueries({ queryKey: ["artists"] });
 
       const tagsRaw = (form.tags as string) || "";
       const payload: Record<string, unknown> = {
-        artist_id: artistId,
+        ...authors,
         year_text: String(form.year ?? "").trim() || null,
         width_cm: form.width_cm ? Number(form.width_cm) : null,
         height_cm: form.height_cm ? Number(form.height_cm) : null,
@@ -244,7 +239,7 @@ function ArtworkDetail({ id }: { id: string }) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["artwork", id] });
-      queryClient.invalidateQueries({ queryKey: ["artists"] });
+      queryClient.invalidateQueries({ queryKey: ["artworks"] });
       setEditing(false);
       setErrMsg(null);
     },
@@ -404,7 +399,7 @@ function ArtworkDetail({ id }: { id: string }) {
     mutationFn: () =>
       api.post("/sales", {
         artwork_id: Number(id),
-        client_id: sellForm.client_id,
+        client_id: sellForm.client_id || null,
         referral_id: sellForm.referral_id || null,
         sold_price: Number(sellForm.sold_price),
         referral_fee: sellForm.referral_fee ? Number(sellForm.referral_fee) : null,
@@ -426,6 +421,7 @@ function ArtworkDetail({ id }: { id: string }) {
   if (isLoading) return <p className="text-gray-500">Загрузка...</p>;
   if (!artwork) return <p className="text-red-500">Не найдено</p>;
 
+  const authors = artwork.artists ?? [artwork.artist];
   const hasImages = artwork.images.length > 0;
   const nextStatuses = STATUS_FLOW[artwork.status] || [];
   const widthCm = artwork.width_cm as number | null;
@@ -570,6 +566,7 @@ function ArtworkDetail({ id }: { id: string }) {
                   onChange={(v) => setForm((f) => ({ ...f, ...v }))}
                   className="min-w-[18rem]"
                 />
+                <Coauthors artists={artists} value={coauthors} onChange={setCoauthors} />
                 <input
                   value={form.title as string}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -581,12 +578,14 @@ function ArtworkDetail({ id }: { id: string }) {
               <>
                 {/* Художник — жирным сверху (ссылка на его работы), название — обычным под ним */}
                 <h1 className="text-2xl font-bold text-gray-900">
-                  <Link
-                    href={`/artworks?artist=${artwork.artist.id}`}
-                    className="hover:text-blue-600 hover:underline"
-                  >
-                    {artwork.artist.name_ru}
-                  </Link>
+                  {authors.map((artist, index) => (
+                    <span key={artist.id}>
+                      {index > 0 && ", "}
+                      <Link href={`/artworks?artist=${artist.id}`} className="hover:text-blue-600 hover:underline">
+                        {artist.name_ru}
+                      </Link>
+                    </span>
+                  ))}
                 </h1>
                 <p className="mt-1 text-lg text-gray-700">
                   {artwork.title || "Без названия"}
@@ -1055,7 +1054,7 @@ function ArtworkDetail({ id }: { id: string }) {
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <h2 className="mb-2 text-lg font-bold text-gray-900">Удалить работу?</h2>
             <p className="mb-1 text-sm text-gray-700">
-              «{artwork.title || "Без названия"}» — {artwork.artist.name_ru}
+              «{artwork.title || "Без названия"}» — {authors.map((a) => a.name_ru).join(", ")}
             </p>
             <p className="mb-4 text-xs text-gray-500">
               Работа уйдёт в корзину — её можно восстановить позже.
@@ -1085,7 +1084,7 @@ function ArtworkDetail({ id }: { id: string }) {
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <h2 className="mb-4 text-lg font-bold text-gray-900">Поставить в резерв</h2>
             <p className="mb-4 text-sm text-gray-500">
-              {artwork.title || "Без названия"} — {artwork.artist.name_ru}
+              {artwork.title || "Без названия"} — {authors.map((a) => a.name_ru).join(", ")}
             </p>
 
             <div className="space-y-3">
@@ -1148,7 +1147,7 @@ function ArtworkDetail({ id }: { id: string }) {
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <h2 className="mb-4 text-lg font-bold text-gray-900">Отправить на выставку</h2>
             <p className="mb-4 text-sm text-gray-500">
-              {artwork.title || "Без названия"} — {artwork.artist.name_ru}
+              {artwork.title || "Без названия"} — {authors.map((a) => a.name_ru).join(", ")}
             </p>
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -1197,19 +1196,18 @@ function ArtworkDetail({ id }: { id: string }) {
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <h2 className="mb-4 text-lg font-bold text-gray-900">Оформить продажу</h2>
             <p className="mb-4 text-sm text-gray-500">
-              {artwork.title} — {artwork.artist.name_ru}
+              {artwork.title} — {authors.map((a) => a.name_ru).join(", ")}
             </p>
 
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs text-gray-500">Покупатель *</label>
+                <label className="mb-1 block text-xs text-gray-500">Покупатель (необязательно)</label>
                 <select
                   value={sellForm.client_id}
                   onChange={(e) => setSellForm({ ...sellForm, client_id: Number(e.target.value) })}
                   className="w-full rounded-lg border px-3 py-2 text-sm"
-                  required
                 >
-                  <option value={0}>Выберите</option>
+                  <option value={0}>Без указания покупателя</option>
                   {clients.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
@@ -1266,7 +1264,7 @@ function ArtworkDetail({ id }: { id: string }) {
             <div className="mt-5 flex gap-3">
               <button
                 onClick={() => sellMutation.mutate()}
-                disabled={!sellForm.client_id || !sellForm.sold_price || sellMutation.isPending}
+                disabled={!sellForm.sold_price || sellMutation.isPending}
                 className="flex-1 rounded-lg bg-green-600 py-2 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
               >
                 {sellMutation.isPending ? "Оформляю..." : "Оформить продажу"}

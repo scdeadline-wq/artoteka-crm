@@ -6,9 +6,10 @@
 import logging
 
 from telegram import BotCommand, Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, ContextTypes, TypeHandler
 
 from bot.config import settings
+from bot.handlers.auth import check_access
 from bot.handlers.add import build_add_handler
 from bot.handlers.client import build_client_handler
 from bot.handlers.delete import build_delete_handlers
@@ -76,6 +77,7 @@ def main() -> None:
         .build()
     )
 
+    app.add_handler(TypeHandler(Update, check_access), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(build_add_handler())
@@ -91,7 +93,7 @@ def main() -> None:
         app.add_handler(h)
     app.add_error_handler(_on_error)
 
-    logger.info("Bot запущен. Whitelist: %s | Admins: %s", settings.allowed_ids, settings.admin_ids)
+    logger.info("Бот запущен. Доступ проверяется через CRM.")
     app.run_polling(allowed_updates=["message", "callback_query"])
 
 

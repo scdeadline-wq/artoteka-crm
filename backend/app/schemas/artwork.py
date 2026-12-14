@@ -59,6 +59,7 @@ class _YearTextMixin(BaseModel):
 
 
 class ArtworkCreate(_YearTextMixin):
+    coauthor_ids: list[int] = []
     title: str | None = None
     artist_id: int
     year: int | None = None
@@ -85,6 +86,7 @@ class ArtworkCreate(_YearTextMixin):
 
 
 class ArtworkUpdate(_YearTextMixin):
+    coauthor_ids: list[int] | None = None
     title: str | None = None
     artist_id: int | None = None
     year: int | None = None
@@ -121,6 +123,7 @@ class ArtworkOut(BaseModel):
     inventory_number: int
     title: str | None
     artist: ArtistOut
+    artists: list[ArtistOut]
     year: int | None
     year_text: str | None = None
     edition: str | None
@@ -163,6 +166,7 @@ class ArtworkListOut(BaseModel):
     inventory_number: int
     title: str | None
     artist: ArtistOut
+    artists: list[ArtistOut]
     status: str
     sale_price: Decimal | None
     currency: str = "USD"

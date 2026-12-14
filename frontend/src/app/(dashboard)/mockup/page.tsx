@@ -137,7 +137,7 @@ export default function CustomMockupPage() {
                   <p className="truncate text-sm font-medium text-gray-900">
                     {aw.title || "Без названия"}
                   </p>
-                  <p className="text-xs text-gray-500">{aw.artist.name_ru}</p>
+                  <p className="text-xs text-gray-500">{(aw.artists ?? [aw.artist]).map((a) => a.name_ru).join(", ")}</p>
                 </div>
               </button>
             ))}

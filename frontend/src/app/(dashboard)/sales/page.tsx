@@ -159,7 +159,7 @@ export default function SalesPage() {
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-gray-600">{s.artist_name || "—"}</td>
-                <td className="px-4 py-3 text-gray-600">{s.client_name}</td>
+                <td className="px-4 py-3 text-gray-600">{s.client_name ?? "Без покупателя"}</td>
                 <td className="px-4 py-3 text-gray-500">{s.referral_name || "—"}</td>
                 <td className="px-4 py-3 text-right font-medium">
                   {formatPrice(s.sold_price, s.currency)}

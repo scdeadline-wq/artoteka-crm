@@ -85,7 +85,7 @@ export default function ClientSelectionBlock({ clientId }: { clientId: number })
                   )}
                   <span className="flex-1 truncate text-xs">
                     #{a.inventory_number} {a.title || ""}
-                    <span className="text-gray-400"> — {a.artist?.name_ru}</span>
+                    <span className="text-gray-400"> — {(a.artists ?? [a.artist]).map((author) => author.name_ru).join(", ")}</span>
                   </span>
                   <button
                     onClick={() => add.mutate(a.id)}

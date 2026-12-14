@@ -13,6 +13,7 @@ interface TrashedArtwork {
   id: number;
   inventory_number: number;
   title: string | null;
+  artist_names: string;
   artist: { id: number; name_ru: string; name_en: string | null };
   status: string;
   sale_price: number | null;
@@ -102,7 +103,7 @@ export default function TrashPage() {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-gray-900 truncate">
-                  {aw.artist.name_ru} — {aw.title || "Без названия"}
+                  {aw.artist_names || aw.artist.name_ru} — {aw.title || "Без названия"}
                 </p>
                 <p className="text-xs text-gray-500">
                   №{aw.inventory_number}

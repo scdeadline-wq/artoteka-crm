@@ -96,7 +96,7 @@ async def trash_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"В корзине {len(items)} работ:")
     for a in items[:20]:
         artist = a.get("artist") or {}
-        artist_name = artist.get("name_ru") or artist.get("name_en") or "—"
+        artist_name = a.get("artist_names") or artist.get("name_ru") or artist.get("name_en") or "—"
         title = a.get("title") or "(без названия)"
         inv = a.get("inventory_number")
         deleted = (a.get("deleted_at") or "")[:10]
