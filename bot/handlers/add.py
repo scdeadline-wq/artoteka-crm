@@ -162,6 +162,14 @@ async def receive_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def receive_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
     parsed = await parse_description(text)
+    if not parsed:
+        await update.message.reply_text(
+            "Не удалось разобрать описание. Фото осталось в этом диалоге.\n"
+            "Напиши автора и название через |, например\n"
+            "Ростан Тавасиев | Без названия\n"
+            "Остальные поля можно заполнить кнопкой «Поправить»."
+        )
+        return WAIT_VOICE
     return await _show_preview(update, context, parsed)
 
 

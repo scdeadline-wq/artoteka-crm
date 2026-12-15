@@ -1,4 +1,4 @@
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.mixroute.ai/v1"
     # Пусто — напрямую. Если с сервера MixRoute не открывается: http://user:pass@host:port или socks5://...
     ai_proxy: str = ""
-    ai_model: str = Field("gemini-2.5-flash", validation_alias="LLM_MODEL")
+    ai_model: str = Field("gemini-3.5-flash-lite", validation_alias="LLM_MODEL")
     mockup_model: str = Field("gemini-2.5-flash-image", validation_alias="LLM_MOCKUP_MODEL")
 
     # Web search (SearchAPI.io — Yandex reverse image)
@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     airtable_base_id: str = "applZNtWrs3z6dcHy"
     airtable_artworks_table: str = "tblw8RwQZv7IMa7e5"
     airtable_artists_table: str = "tblfCU3I2nCkuQy1r"
+
+    @field_validator("ai_model")
+    @classmethod
+    def replace_retired_model(cls, value: str) -> str:
+        # На старых серверах отключённая модель может быть задана через .env.
+        return "gemini-3.5-flash-lite" if value == "gemini-2.5-flash" else value
 
     model_config = {"env_file": "../../.env", "extra": "ignore"}
 

@@ -6,6 +6,11 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
+import re
+
+import httpx
 
 from bot.config import settings
 from bot.services import llm
@@ -32,11 +37,39 @@ PARSE_PROMPT = """Ты — парсер описаний произведени�
 Не выдумывай. Если поля нет в описании — null. Размеры могут говорить как '80 на 60', '80x60', 'восемьдесят на шестьдесят' — нормализуй в числа. Принято писать высота × ширина: первое число — height_cm, второе — width_cm."""
 
 
+def _manual_fields(text: str, separator: str) -> dict:
+    if text.count(separator) != 1 or "\n" in text:
+        return {}
+    artist, title = (part.strip() for part in text.split(separator))
+    if not artist or not title:
+        return {}
+    return {"artist_name": artist, "title": title}
+
+
 async def parse_description(text: str) -> dict:
-    """Парсит свободный текст в структурированный JSON. Все поля могут быть null."""
-    if not text or not settings.ai_api_key:
+    """При сбое AI оставляем возможность заполнить превью вручную."""
+    text = text.strip()
+    if not text:
+        return {}
+    if "|" in text:
+        return _manual_fields(text, "|")
+
+    pair = _manual_fields(text, ",")
+    # Короткое описание «Имя Фамилия, Название» без года и размеров.
+    if pair and re.fullmatch(r"[^\W\d_]+(?:[ -][^\W\d_]+){1,3}", pair["artist_name"]):
+        if pair["title"].casefold() == "без названия":
+            return pair
+
+    if not settings.ai_api_key:
+        return {}
+    try:
+        return await _parse_ai(text)
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
+        logging.getLogger(__name__).warning("Сбой разбора описания: %s", type(exc).__name__)
         return {}
 
+
+async def _parse_ai(text: str) -> dict:
     raw = await llm.chat({
         "model": settings.parse_model,
         "messages": [
@@ -46,7 +79,19 @@ async def parse_description(text: str) -> dict:
         "max_tokens": 1500,
         "reasoning_effort": "none",
     }, timeout=30.0)
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
+    data = json.loads(raw)
+    if not isinstance(data, dict):
         return {}
+    result = {}
+    for key, value in data.items():
+        if value is None or value == "":
+            continue
+        if key in ("sale_price", "height_cm", "width_cm"):
+            if isinstance(value, bool) or not math.isfinite(float(value)):
+                return {}
+        elif key == "year" and type(value) is int:
+            value = str(value)
+        elif not isinstance(value, str):
+            return {}
+        result[key] = value
+    return result
