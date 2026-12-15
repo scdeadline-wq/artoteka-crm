@@ -63,6 +63,14 @@ class CRMClient:
     async def analyze_image(self, image_bytes: bytes, filename: str = "photo.jpg") -> dict[str, Any]:
         files = {"file": (filename, image_bytes, "image/jpeg")}
         response = await self._request("POST", "/artworks/analyze-image/", files=files)
+        # Отключённое в CRM предзаполнение — штатный переход к ручному вводу.
+        if response.status_code == 403:
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict) and body.get("detail") == "AI-распознавание выключено в настройках":
+                return {}
         response.raise_for_status()
         return response.json()
 
