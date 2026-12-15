@@ -6,6 +6,7 @@ from telegram import Update
 from telegram.ext import ApplicationHandlerStop, ContextTypes
 
 from bot.config import settings
+from bot.services import alerts
 from bot.services.crm import crm
 
 
@@ -25,7 +26,8 @@ async def check_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             context.allowed_telegram_id = user.id
             return
         text = f"Нет доступа. Сообщи администратору свой Telegram ID: {user.id}"
-    except Exception:
+    except Exception as exc:
+        alerts.report("Проверка доступа CRM", exc)
         # Ошибка API не должна открывать доступ или пропускать обработчики.
         logging.getLogger(__name__).exception("Не удалось проверить доступ Telegram")
         text = "Не удалось проверить доступ. Попробуйте позже."

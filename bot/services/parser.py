@@ -6,14 +6,13 @@
 from __future__ import annotations
 
 import json
-import logging
 import math
 import re
 
 import httpx
 
 from bot.config import settings
-from bot.services import llm
+from bot.services import alerts, llm
 
 PARSE_PROMPT = """Ты — парсер описаний произведений искусства для CRM галереи.
 Получаешь свободный текст на русском (часто из голосового сообщения, могут быть ошибки распознавания).
@@ -63,9 +62,12 @@ async def parse_description(text: str) -> dict:
     if not settings.ai_api_key:
         return {}
     try:
-        return await _parse_ai(text)
+        parsed = await _parse_ai(text)
+        if not parsed:
+            alerts.report("Разбор текста в MixRoute")
+        return parsed
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
-        logging.getLogger(__name__).warning("Сбой разбора описания: %s", type(exc).__name__)
+        alerts.report("Разбор текста в MixRoute", exc)
         return {}
 
 

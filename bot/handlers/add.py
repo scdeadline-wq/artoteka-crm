@@ -21,6 +21,7 @@ from telegram.ext import (
 from bot.handlers.auth import require_whitelist
 from bot.handlers.formatters import format_artwork_card
 from bot.handlers.keyboard import BTN_ADD
+from bot.services import alerts
 from bot.services.crm import crm
 from bot.services.parser import parse_description
 from bot.services.voice_parser import parse_voice
@@ -109,7 +110,8 @@ async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         analysis = await crm.analyze_image(image_bytes)
         prefill = _prefill_from_analysis(analysis)
-    except Exception:
+    except Exception as exc:
+        alerts.report("Анализ фото в CRM", exc)
         import logging
         logging.getLogger(__name__).warning("AI-анализ фото не удался", exc_info=True)
 
@@ -141,12 +143,14 @@ async def receive_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         parsed = await parse_voice(audio_bytes, audio_format="ogg")
     except Exception as e:
+        alerts.report("Распознавание голоса", e)
         await update.message.reply_text(
-            f"Ошибка распознавания: {e}\nНапиши текстом или /cancel"
+            "Ошибка распознавания.\nНапиши текстом или /cancel"
         )
         return WAIT_VOICE
 
     if not parsed:
+        alerts.report("Распознавание голоса")
         await update.message.reply_text(
             "Не получилось распознать. Напиши описание текстом или /cancel"
         )

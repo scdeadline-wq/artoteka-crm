@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings
 
 class BotSettings(BaseSettings):
     telegram_bot_token: str = ""
+    deploy_notify_chat_id: str = ""
     allowed_telegram_ids: str = ""
     # Подмножество allowed_telegram_ids. Эти юзеры видят закупочную цену
     # и могут удалять работы (/delete, /trash). Назначает владелец бота.

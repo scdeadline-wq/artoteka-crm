@@ -18,12 +18,14 @@ from bot.handlers.results import build_results_handlers
 from bot.handlers.search import build_search_handler
 from bot.handlers.sold import build_sold_handler
 from bot.handlers.start import help_cmd, start
+from bot.services import alerts
 from bot.services.crm import crm
 
 logging.basicConfig(
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     level=logging.INFO,
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("artspace-bot")
 
 
@@ -40,6 +42,7 @@ COMMANDS = [
 
 
 async def _post_init(app: Application) -> None:
+    alerts.setup(app)
     await app.bot.set_my_commands(COMMANDS)
 
 
@@ -49,6 +52,7 @@ async def _on_shutdown(app: Application) -> None:
 
 async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Глобальный error handler: логируем traceback и говорим пользователю, что что-то пошло не так."""
+    alerts.report("Обработка сообщения" if isinstance(update, Update) else "Соединение с Telegram", context.error)
     logger.error("Необработанная ошибка в handler", exc_info=context.error)
     if isinstance(update, Update) and update.effective_message:
         try:
